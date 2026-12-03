@@ -8,9 +8,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
+import java.util.Collections;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.fail;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class WorkProfileCaCertificateTest {
     // Public, self-signed test fixtures; no private key is shipped.
@@ -60,6 +64,24 @@ public class WorkProfileCaCertificateTest {
     @Test public void rejectsInvalidAndOversizedData() throws Exception {
         reject(new byte[]{1, 2, 3});
         reject(new byte[WorkProfileCaCertificate.MAX_BYTES + 1]);
+    }
+
+    @Test public void installedCertificateDetailsAndExactIdentity() throws Exception {
+        final X509Certificate certificate = parse(CA.getBytes(StandardCharsets.US_ASCII));
+        final byte[] der = certificate.getEncoded();
+        final InstalledCaCertificate entry = InstalledCaCertificate.fromDer(der);
+        assertEquals(certificate.getSubjectX500Principal().getName(), entry.subject);
+        assertEquals(certificate.getIssuerX500Principal().getName(), entry.issuer);
+        assertEquals(certificate.getNotBefore(), entry.notBefore);
+        assertEquals(certificate.getNotAfter(), entry.notAfter);
+        assertEquals(WorkProfileCaCertificate.fingerprint(der), entry.fingerprint);
+        assertTrue(InstalledCaCertificate.contains(Collections.singletonList(der), entry.der));
+        assertFalse(InstalledCaCertificate.contains(Collections.emptyList(), entry.der));
+        final byte[] other = der.clone();
+        other[other.length - 1] ^= 1;
+        assertFalse(InstalledCaCertificate.contains(Collections.singletonList(other), entry.der));
+        der[0] ^= 1; // The stored selection must not alias the caller's buffer.
+        assertFalse(Arrays.equals(der, entry.der));
     }
 
     private static void reject(final byte[] bytes) throws Exception {

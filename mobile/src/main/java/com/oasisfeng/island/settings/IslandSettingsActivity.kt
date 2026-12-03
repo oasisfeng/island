@@ -184,8 +184,8 @@ class IslandSettingsFragment: android.preference.PreferenceFragment() {
         addPreferencesFromResource(R.xml.pref_island)
         if (WorkProfileCaInstallerActivity.canInstall(activity)) {
             preferenceScreen.addPreference(Preference(activity).apply {
-                setTitle(R.string.ca_install_title)
-                setSummary(R.string.ca_install_summary)
+                setTitle(R.string.ca_manage_title)
+                setSummary(R.string.ca_manage_summary)
                 isPersistent = false
                 order = -1
                 setOnPreferenceClickListener {

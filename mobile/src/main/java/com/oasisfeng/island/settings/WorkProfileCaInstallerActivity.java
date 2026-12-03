@@ -11,10 +11,12 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.UserManager;
-import android.view.Gravity;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
-import android.widget.ProgressBar;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import com.oasisfeng.island.mobile.R;
@@ -22,18 +24,26 @@ import com.oasisfeng.island.mobile.R;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.GeneralSecurityException;
-import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** A user-initiated CA installation in the profile that owns this activity. */
+/** User-initiated CA management in the profile that owns this activity. */
 public class WorkProfileCaInstallerActivity extends Activity {
     private static final int PICK_CERT = 1, CONFIRM_CREDENTIAL = 2;
     private static final String PICKING = "picking";
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private boolean picking;
+    private final List<InstalledCaCertificate> entries = new ArrayList<>();
+    private boolean busy, picking, awaitingCredential;
     private byte[] selected;
+    private boolean removing;
     private AlertDialog confirmationDialog;
+    private Button installButton, refreshButton;
+    private TextView status;
+    private ListView list;
+    private ArrayAdapter<String> adapter;
 
     private static ComponentName admin(final Context context) {
         // The receiver belongs to the engine module; the complete APK contains both modules.
@@ -54,26 +64,50 @@ public class WorkProfileCaInstallerActivity extends Activity {
 
     @Override protected void onCreate(final Bundle state) {
         super.onCreate(state);
-        if (! canInstall(this)) { finishWith(R.string.ca_install_failed); return; }
-        setTitle(R.string.ca_install_title);
-        final FrameLayout content = new FrameLayout(this);
-        content.addView(new ProgressBar(this), new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        if (! canInstall(this)) { unavailable(); return; }
+        setTitle(R.string.ca_manage_title);
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        final int padding = Math.round(16 * getResources().getDisplayMetrics().density);
+        content.setPadding(padding, padding, padding, padding);
+
+        final TextView description = new TextView(this);
+        description.setText(R.string.ca_manage_description);
+        content.addView(description);
+        installButton = new Button(this);
+        installButton.setText(R.string.ca_install_title);
+        installButton.setFilterTouchesWhenObscured(true);
+        installButton.setOnClickListener(v -> pickCertificate());
+        content.addView(installButton);
+        refreshButton = new Button(this);
+        refreshButton.setText(R.string.ca_refresh);
+        refreshButton.setOnClickListener(v -> refresh());
+        content.addView(refreshButton);
+        status = new TextView(this);
+        status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(status);
+        list = new ListView(this);
+        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, new ArrayList<String>());
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (! busy && position >= 0 && position < entries.size()) showInstalled(entries.get(position));
+        });
+        content.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(content);
-        if (state != null) {
-            // Restore an outstanding picker request only. Never restore installation consent.
-            picking = state.getBoolean(PICKING);
-            if (! picking) finish();
-            return;
+
+        // A pending file picker may be restored, but destructive-operation consent never is.
+        picking = state != null && state.getBoolean(PICKING);
+        if (picking) {
+            setBusy(true);
+            status.setText(R.string.ca_loading);
         }
-        final Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        try {
-            picking = true;
-            startActivityForResult(picker, PICK_CERT);
-        } catch (final ActivityNotFoundException | SecurityException e) {
-            finishWith(R.string.ca_install_failed);
-        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (! alive()) return;
+        if (! canInstall(this)) { unavailable(); return; }
+        if (! busy) refresh();
     }
 
     @Override protected void onSaveInstanceState(final Bundle state) {
@@ -81,85 +115,186 @@ public class WorkProfileCaInstallerActivity extends Activity {
         state.putBoolean(PICKING, picking);
     }
 
+    private boolean alive() { return ! isFinishing() && ! isDestroyed(); }
+
+    private void setBusy(final boolean value) {
+        busy = value;
+        installButton.setEnabled(! value);
+        refreshButton.setEnabled(! value);
+        list.setEnabled(! value);
+    }
+
+    private void refresh() {
+        if (! alive()) return;
+        if (! canInstall(this)) { unavailable(); return; }
+        selected = null;
+        removing = false;
+        awaitingCredential = false;
+        picking = false;
+        setBusy(true);
+        entries.clear();
+        adapter.clear();
+        status.setText(R.string.ca_loading);
+        worker.execute(() -> {
+            try {
+                if (! canInstall(this)) throw new SecurityException();
+                final DevicePolicyManager dpm = getSystemService(DevicePolicyManager.class);
+                final List<InstalledCaCertificate> certificates = new ArrayList<>();
+                for (final byte[] der : dpm.getInstalledCaCerts(admin(this)))
+                    certificates.add(InstalledCaCertificate.fromDer(der));
+                certificates.sort(Comparator.comparing((InstalledCaCertificate cert) -> cert.subject)
+                        .thenComparing(cert -> cert.fingerprint));
+                runOnUiThread(() -> {
+                    if (! alive()) return;
+                    if (! canInstall(this)) { unavailable(); return; }
+                    entries.addAll(certificates);
+                    for (final InstalledCaCertificate cert : certificates)
+                        adapter.add(cert.subject + "\n" + cert.fingerprint);
+                    status.setText(entries.isEmpty() ? getString(R.string.ca_empty)
+                            : getResources().getQuantityString(R.plurals.ca_count, entries.size(), entries.size()));
+                    setBusy(false);
+                });
+            } catch (final GeneralSecurityException | RuntimeException e) {
+                runOnUiThread(() -> {
+                    if (! alive()) return;
+                    if (! canInstall(this)) { unavailable(); return; }
+                    status.setText(R.string.ca_list_failed);
+                    setBusy(false);
+                });
+            }
+        });
+    }
+
+    private void pickCertificate() {
+        if (busy) return;
+        if (! canInstall(this)) { unavailable(); return; }
+        final Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        setBusy(true);
+        try {
+            picking = true;
+            startActivityForResult(picker, PICK_CERT);
+        } catch (final ActivityNotFoundException | SecurityException e) {
+            reportAndRefresh(R.string.ca_install_failed);
+        }
+    }
+
     @Override protected void onActivityResult(final int request, final int result, final Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PICK_CERT) {
+        if (! alive()) return;
+        if (request == PICK_CERT && picking) {
             picking = false;
-            if (result != RESULT_OK || data == null || data.getData() == null) { finish(); return; }
+            if (result != RESULT_OK || data == null || data.getData() == null) { refresh(); return; }
             final Uri uri = data.getData();
             if (! "content".equals(uri.getScheme()) || ! canInstall(this)) {
-                finishWith(R.string.ca_install_failed); return;
+                reportAndRefresh(R.string.ca_install_failed); return;
             }
+            status.setText(R.string.ca_loading);
             worker.execute(() -> readCertificate(uri));
-        } else if (request == CONFIRM_CREDENTIAL) {
-            if (result == RESULT_OK && selected != null) installSelected(); else finish();
+        } else if (request == CONFIRM_CREDENTIAL && awaitingCredential) {
+            awaitingCredential = false;
+            if (result == RESULT_OK && selected != null) applySelected(); else refresh();
         }
     }
 
     private void readCertificate(final Uri uri) {
         try (InputStream input = getContentResolver().openInputStream(uri)) {
             if (input == null) throw new IOException("Unable to open certificate");
-            final X509Certificate cert = WorkProfileCaCertificate.read(input);
-            final byte[] der = cert.getEncoded();
-            final String subject = cert.getSubjectX500Principal().getName();
-            final String fingerprint = WorkProfileCaCertificate.fingerprint(der);
+            final InstalledCaCertificate cert = InstalledCaCertificate.fromDer(
+                    WorkProfileCaCertificate.read(input).getEncoded());
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (! canInstall(this)) { finishWith(R.string.ca_install_failed); return; }
-                selected = der;
-                final AlertDialog dialog = new AlertDialog.Builder(this)
-                        .setTitle(R.string.ca_install_title)
-                        .setMessage(getString(R.string.ca_install_confirm, subject, fingerprint))
-                        .setNegativeButton(android.R.string.cancel, (d, w) -> finish())
-                        .setPositiveButton(R.string.ca_install_action, (d, w) -> confirmCredential())
-                        .setOnCancelListener(d -> finish()).create();
-                dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                        .setFilterTouchesWhenObscured(true));
-                confirmationDialog = dialog;
-                dialog.show();
+                if (! alive()) return;
+                if (! canInstall(this)) { unavailable(); return; }
+                showConfirmation(cert, false);
             });
         } catch (final IOException | GeneralSecurityException | RuntimeException e) {
-            runOnUiThread(() -> finishWith(R.string.ca_install_invalid));
+            runOnUiThread(() -> reportAndRefresh(R.string.ca_install_invalid));
         }
+    }
+
+    private void showInstalled(final InstalledCaCertificate cert) {
+        if (! canInstall(this)) { unavailable(); return; }
+        setBusy(true);
+        showConfirmation(cert, true);
+    }
+
+    private void showConfirmation(final InstalledCaCertificate cert, final boolean remove) {
+        selected = cert.der.clone();
+        removing = remove;
+        final java.text.DateFormat dates = java.text.DateFormat.getDateTimeInstance();
+        final String details = getString(R.string.ca_details, cert.subject, cert.issuer,
+                dates.format(cert.notBefore), dates.format(cert.notAfter), cert.fingerprint);
+        final String message = details + "\n\n" + getString(remove ? R.string.ca_remove_warning : R.string.ca_install_warning);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(remove ? R.string.ca_details_title : R.string.ca_install_title)
+                .setMessage(message)
+                .setNegativeButton(android.R.string.cancel, (d, w) -> refresh())
+                .setPositiveButton(remove ? R.string.ca_remove_action : R.string.ca_install_action, (d, w) -> confirmCredential())
+                .setOnCancelListener(d -> refresh()).create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setFilterTouchesWhenObscured(true));
+        confirmationDialog = dialog;
+        dialog.show();
     }
 
     private void confirmCredential() {
-        if (! canInstall(this) || selected == null) { finishWith(R.string.ca_install_failed); return; }
+        if (! canInstall(this) || selected == null) { unavailable(); return; }
         final KeyguardManager keyguard = getSystemService(KeyguardManager.class);
-        if (keyguard == null) { finishWith(R.string.ca_install_failed); return; }
+        if (keyguard == null) { reportAndRefresh(R.string.ca_operation_failed); return; }
         try {
             final Intent confirm = keyguard.createConfirmDeviceCredentialIntent(null, null);
-            if (confirm != null) startActivityForResult(confirm, CONFIRM_CREDENTIAL);
-            else if (! keyguard.isDeviceSecure()) installSelected();
-            else finishWith(R.string.ca_install_failed);
+            if (confirm != null) {
+                awaitingCredential = true;
+                startActivityForResult(confirm, CONFIRM_CREDENTIAL);
+            } else if (! keyguard.isDeviceSecure()) applySelected();
+            else reportAndRefresh(R.string.ca_operation_failed);
         } catch (final ActivityNotFoundException | SecurityException e) {
-            finishWith(R.string.ca_install_failed);
+            reportAndRefresh(R.string.ca_operation_failed);
         }
     }
 
-    private void installSelected() {
+    private void applySelected() {
         final byte[] der = selected;
+        final boolean remove = removing;
         selected = null; // Consume confirmation once.
-        if (der == null) { finish(); return; }
+        if (der == null) { refresh(); return; }
+        status.setText(R.string.ca_loading);
         worker.execute(() -> {
-            int message = R.string.ca_install_failed;
+            int message = remove ? R.string.ca_remove_failed : R.string.ca_install_failed;
             try {
                 if (canInstall(this)) {
                     final DevicePolicyManager dpm = getSystemService(DevicePolicyManager.class);
                     final ComponentName admin = admin(this);
-                    if (dpm.hasCaCertInstalled(admin, der)) message = R.string.ca_install_already;
-                    else if (dpm.installCaCert(admin, der) && dpm.hasCaCertInstalled(admin, der))
+                    if (remove) {
+                        // Only remove a certificate still present in the current user's CA list.
+                        // A matching subject or a system-trusted certificate is not sufficient.
+                        if (! InstalledCaCertificate.contains(dpm.getInstalledCaCerts(admin), der))
+                            message = R.string.ca_remove_already;
+                        else {
+                            dpm.uninstallCaCert(admin, der);
+                            if (! InstalledCaCertificate.contains(dpm.getInstalledCaCerts(admin), der))
+                                message = R.string.ca_remove_success;
+                        }
+                    } else if (dpm.hasCaCertInstalled(admin, der)) message = R.string.ca_install_already;
+                    else if (dpm.installCaCert(admin, der)
+                            && InstalledCaCertificate.contains(dpm.getInstalledCaCerts(admin), der))
                         message = R.string.ca_install_success;
                 }
             } catch (final RuntimeException ignored) { /* Report failure, not success. */ }
             final int result = message;
-            runOnUiThread(() -> finishWith(result));
+            runOnUiThread(() -> reportAndRefresh(result));
         });
     }
 
-    private void finishWith(final int message) {
-        if (isFinishing() || isDestroyed()) return;
+    private void reportAndRefresh(final int message) {
+        if (! alive()) return;
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        refresh();
+    }
+
+    private void unavailable() {
+        if (! alive()) return;
+        Toast.makeText(this, R.string.ca_unavailable, Toast.LENGTH_LONG).show();
         finish();
     }
 
