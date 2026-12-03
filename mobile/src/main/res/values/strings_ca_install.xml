@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ca_manage_title">CA certificates</string>
+    <string name="ca_manage_summary">View, install and remove user CA certificates in this work profile.</string>
+    <string name="ca_manage_description">User CA certificates trusted in this work profile, including certificates installed by other means. System CA certificates are not listed.</string>
+    <string name="ca_install_title">Install CA certificate</string>
+    <string name="ca_install_action">Install</string>
+    <string name="ca_remove_action">Remove</string>
+    <string name="ca_refresh">Refresh</string>
+    <string name="ca_loading">Loading CA certificates…</string>
+    <string name="ca_empty">No user CA certificates installed.</string>
+    <plurals name="ca_count">
+        <item quantity="one">%d user CA certificate</item>
+        <item quantity="other">%d user CA certificates</item>
+    </plurals>
+    <string name="ca_details_title">CA certificate details</string>
+    <string name="ca_details">Subject: %1$s\n\nIssuer: %2$s\n\nValid from: %3$s\nValid until: %4$s\n\nSHA-256 fingerprint:\n%5$s</string>
+    <string name="ca_install_warning">A trusted CA may allow its operator to inspect encrypted connections made by apps that trust user CAs. Only install certificates from sources you trust. This affects the current work profile only.</string>
+    <string name="ca_remove_warning">Removing this certificate may prevent work apps from connecting to services that use it. Remove only if you no longer need to trust this certificate. This affects the current work profile only.</string>
+    <string name="ca_install_invalid">Unable to read a single valid X.509 CA certificate (PEM or DER, up to 1 MiB).</string>
+    <string name="ca_install_failed">Unable to install the CA certificate in this work profile.</string>
+    <string name="ca_install_success">CA certificate installed in this work profile.</string>
+    <string name="ca_install_already">This CA certificate is already trusted in this work profile.</string>
+    <string name="ca_list_failed">Unable to read the installed CA certificates. Try refreshing.</string>
+    <string name="ca_remove_failed">Unable to remove the CA certificate in this work profile.</string>
+    <string name="ca_remove_success">CA certificate removed from this work profile.</string>
+    <string name="ca_remove_already">This CA certificate is no longer installed in this work profile.</string>
+    <string name="ca_operation_failed">Unable to confirm the CA certificate operation.</string>
+    <string name="ca_unavailable">CA certificate management is unavailable in this profile.</string>
+</resources>

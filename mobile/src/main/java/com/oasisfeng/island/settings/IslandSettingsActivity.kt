@@ -182,6 +182,18 @@ class IslandSettingsFragment: android.preference.PreferenceFragment() {
         setHasOptionsMenu(true)
         preferenceManager.setStorageDeviceProtected()
         addPreferencesFromResource(R.xml.pref_island)
+        if (WorkProfileCaInstallerActivity.canInstall(activity)) {
+            preferenceScreen.addPreference(Preference(activity).apply {
+                setTitle(R.string.ca_manage_title)
+                setSummary(R.string.ca_manage_summary)
+                isPersistent = false
+                order = -1
+                setOnPreferenceClickListener {
+                    startActivity(Intent(activity, WorkProfileCaInstallerActivity::class.java))
+                    true
+                }
+            })
+        }
     }
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
