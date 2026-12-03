@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ca_install_title">Install CA certificate</string>
+    <string name="ca_install_summary">Add a trusted CA certificate to this work profile only.</string>
+    <string name="ca_install_action">Install</string>
+    <string name="ca_install_confirm">A trusted CA may allow its operator to inspect encrypted connections made by apps that trust user CAs. Only install certificates from sources you trust. This affects the current work profile only.\n\nSubject: %1$s\n\nSHA-256 fingerprint:\n%2$s</string>
+    <string name="ca_install_invalid">Unable to read a single valid X.509 CA certificate (PEM or DER, up to 1 MiB).</string>
+    <string name="ca_install_failed">Unable to install the CA certificate in this work profile.</string>
+    <string name="ca_install_success">CA certificate installed in this work profile.</string>
+    <string name="ca_install_already">This CA certificate is already installed in this work profile.</string>
+</resources>
